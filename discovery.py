@@ -15,6 +15,9 @@ import ipaddress
 import netifaces
 import nmap
 
+# Import our safety module
+from safety import NetworkSafety, ScanAuditor
+
 # Windows-specific imports for ARP
 import platform
 if platform.system() == "Windows":
@@ -48,6 +51,8 @@ class NetworkDiscovery:
         self.config = self.load_config()
         self.devices: Dict[str, Device] = {}
         self.scan_results = {}
+        self.safety = NetworkSafety()
+        self.auditor = ScanAuditor()
 
     def load_config(self) -> Dict:
         """Load configuration from JSON file"""
@@ -253,10 +258,24 @@ class NetworkDiscovery:
 
     def scan_subnet(self, network: str) -> Dict[str, Device]:
         """Main scanning function for a subnet"""
-        print(f"\n[*] Starting scan of subnet: {network}")
+        print(f"\n[*] Requested scan of subnet: {network}")
+
+        # Safety check first
+        can_scan, safety_message = self.safety.safe_scan_check(network)
+        if not can_scan:
+            self.auditor.log_safety_violation(network, safety_message)
+            print(f"[!] SCAN BLOCKED: {safety_message}")
+            return {}
+
+        print(f"[*] Safety check passed: {safety_message}")
+        print(f"[*] Starting scan of subnet: {network}")
         print(f"[*] Scan started at: {datetime.now().isoformat()}")
 
+        # Log scan start
+        self.auditor.log_scan_start(network, self.config)
+
         discovered_devices = {}
+        scan_start_time = time.time()
 
         # Step 1: Ping sweep
         if self.config['ping_sweep_enabled']:
@@ -311,8 +330,17 @@ class NetworkDiscovery:
         # Update global devices dictionary
         self.devices.update(discovered_devices)
 
+        scan_duration = time.time() - scan_start_time
         print(f"\n[*] Scan completed at: {datetime.now().isoformat()}")
         print(f"[*] Total devices discovered: {len(discovered_devices)}")
+        print(f"[*] Scan duration: {scan_duration:.2f} seconds")
+
+        # Log scan completion
+        scan_results = {
+            'devices': discovered_devices,
+            'duration': scan_duration
+        }
+        self.auditor.log_scan_complete(network, scan_results)
 
         return discovered_devices
 
